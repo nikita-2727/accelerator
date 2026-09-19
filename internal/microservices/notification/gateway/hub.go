@@ -6,13 +6,15 @@ import (
 	"accelerator/internal/microservices/notification/domain"
 )
 
-// Hub отвечает за управление всеми подключенными клиентами и рассылку уведомлений.
-// работает через каналы  регистрации, отписки и пуша уведомлений
+// gateway/hub.go - отвечает за управление всеми подключенными клиентами и рассылку уведомлений.
+// работает через каналы регистрации, отписки и пуша уведомлений.
 // канал представляет собой очередь сообщений, которые нужно обработать в основном цикле хаба
+
 type Hub struct {
 	// подключенные клиенты, ключ - userID
 	clients map[string]*Client
 
+	// каналы для клиентов
 	register   chan *Client
 	unregister chan *Client
 	push       chan PushRequest
@@ -27,8 +29,8 @@ type PushRequest struct {
 func NewHub() *Hub {
 	return &Hub{
 		clients:    make(map[string]*Client),
-		register:   make(chan *Client),
-		unregister: make(chan *Client),
+		register:   make(chan *Client, 256),
+		unregister: make(chan *Client, 256),
 		push:       make(chan PushRequest, 256), // 
 	}
 }
@@ -41,7 +43,7 @@ func (h *Hub) Run() {
 			// если уже есть клиент с таким userID (реконнект), разрываем старое соединение и заменяем его новым
 			if oldClient, exists := h.clients[client.userID]; exists {
 				slog.Info("Replacing existing WebSocket connection", "user_id", client.userID)
-				oldClient.unregister <- true
+				oldClient.conn.Close()
 			}
 			// регистрируем клиента
 			h.clients[client.userID] = client
@@ -49,7 +51,7 @@ func (h *Hub) Run() {
 
 		case client := <-h.unregister:
 			// если клиент в канале unregisted - удаляем его из списка и закрываем канал отправки
-			if _, exists := h.clients[client.userID]; exists {
+			if existingClient, exists := h.clients[client.userID]; exists && existingClient == client {
 				delete(h.clients, client.userID)
 				close(client.send)
 				slog.Info("Client disconnected", "user_id", client.userID, "total_clients", len(h.clients))
@@ -64,7 +66,7 @@ func (h *Hub) Run() {
 				default:
 					// канал отправки переполнен, разрываем соединение с клиентом
 					slog.Warn("Client send buffer full, disconnecting", "user_id", req.UserID)
-					client.unregister <- true
+					client.conn.Close() 
 				}
 			}
 		}

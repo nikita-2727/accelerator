@@ -8,23 +8,36 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// gateway/client.go - методы для чтения и записи сообщений в сокет
+// также метод для улучшения запроса с http на websocket
+// у клиента есть канал send в который пушатся уведомления из хаба
+
+// константы таймаутов для работы с вебсокетом. ниже схема где они относительно друг друга находятся
 const (
-	// время на запись одного сообщения в сокет.
-	// если клиент не успевает принять сообщение за это время - разрываем соединение.
+	// время на запись одного сообщения в сокет
+	// если сервер не успевает записать сообщение за это время - разрываем соединение (переполнение буфера)
 	writeWait = 10 * time.Second
 
-	// время на ожидание pong от клиента после отправки ping.
-	// если не получаем pong за это время - разрываем соединение.
-	pongWait = 60 * time.Second
+	// время между ping от сервера (как часто проверяется соединение)
+	pingPeriod = 60 * time.Second
 
-	// время на отправку ping клиенту. должно быть меньше pongWait, чтобы успеть получить pong до истечения pongWait.
-	// отправляем ping каждые 54 секунды, чтобы убедиться, что соединение живое.
-	pingPeriod = (pongWait * 9) / 10
-
-	// максимальное количество байт в одном сообщении от клиента.
-	maxMessageSize = 512
+	// время на ожидание pong от клиента после отправки ping (чуть больше ping)
+	pongWait = pingPeriod + (pingPeriod / 10) // = 66s
 )
 
+// время ->
+// 0s                 60s         66s       ...
+// |                  |           |
+// |<-- pingPeriod -->|           |
+// |                  |           |
+// |<--------- pongWait --------->| если pong не пришел за 66 сек - разрываем сокет.
+// |                  |           | пришел - сбрасываем и отсчитываем от последнего ping
+// |                  |           |
+// |           10s    |           |
+// |<--------->|      |           |
+// | writeWait | не относится напрямую к пингпонгу, он на случай если подключение не вывозит (слабое интернет соединение у клиента)
+
+// улучшатор http -> websocket
 var Upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
@@ -36,9 +49,8 @@ var Upgrader = websocket.Upgrader{
 type Client struct {
 	hub        *Hub
 	conn       *websocket.Conn
-	send       chan []byte
+	send       chan []byte 	   // канал для пуша уведомлений, которые приходят из хаба
 	userID     string
-	unregister chan bool // сигнал для разрыва соединения
 }
 
 func NewClient(hub *Hub, conn *websocket.Conn, userID string) *Client {
@@ -47,20 +59,23 @@ func NewClient(hub *Hub, conn *websocket.Conn, userID string) *Client {
 		conn:       conn,
 		send:       make(chan []byte, 256),
 		userID:     userID,
-		unregister: make(chan bool),
 	}
 }
 
-// readPump отправляет сообщения от клиента в хаб
+// readPump читает сообщения от клиента, чтобы поддерживать соединение и обрабатывать pong
 func (c *Client) ReadPump() {
 	// закрываем соединение и отписываемся от хаба при выходе из функции
 	defer func() {
-		c.hub.unregister <- c
+		select {
+		case c.hub.unregister <- c:
+		default:
+			slog.Error("Failed to signal unregister: hub channel full", "user_id", c.userID)
+		}
 		c.conn.Close()
 	}()
 
-	c.conn.SetReadLimit(maxMessageSize)
-	c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	c.conn.SetReadLimit(4096)
+	c.conn.SetReadDeadline(time.Now().Add(pongWait)) // время на ожидание pong от клиента (чуть больше чем период ping)
 	
 	// SetPongHandler продливает время ожидания, при получении pong от клиента
 	c.conn.SetPongHandler(func(string) error {
@@ -85,6 +100,7 @@ func (c *Client) ReadPump() {
 func (c *Client) WritePump() {
 	// таймер
 	ticker := time.NewTicker(pingPeriod)
+
 	// закрываем соединение и останавливаем таймер при выходе из функции
 	defer func() {
 		ticker.Stop()
@@ -94,9 +110,10 @@ func (c *Client) WritePump() {
 	for {
 		select {
 		case message, ok := <-c.send:
-			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			c.conn.SetWriteDeadline(time.Now().Add(writeWait)) // если таймаут - подключение не вывозит, все следующие записи будут возвращать err
+
 			if !ok {
-				// хаб закрыл канал, значит соединение нужно закрыть
+				// хаб закрыл канал, значит соединение нужно закрыть через CloseMessage
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
@@ -107,16 +124,16 @@ func (c *Client) WritePump() {
 				return
 			}
 
+			slog.Info("Notification pushed to client");
+
 		case <-ticker.C:
-			// отпраляем ping клиенту, чтобы убедиться, что соединение живое
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+
+			// отпраляем ping клиенту
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				slog.Warn("WebSocket ping error", "user_id", c.userID, "err", err)
 				return
 			}
-			
-		case <-c.unregister:
-			return
 		}
 	}
 }

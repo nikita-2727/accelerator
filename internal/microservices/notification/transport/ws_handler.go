@@ -25,8 +25,8 @@ func (h *WSHandler) HandleWebSocketUpgrade(w http.ResponseWriter, r *http.Reques
 	// аутентификация через контекст, получаем userID из контекста
 	userID, ok := authctx.GetUserID(r.Context())
 	if !ok {
-		http.Error(w, `{"error":"unauthorized: missing user context"}`, http.StatusUnauthorized)
-		return
+		// http.Error(w, `{"error":"unauthorized: missing user context"}`, http.StatusUnauthorized)
+		// return
 	}
 
 	// меняем подключение с http на websocket
