@@ -24,8 +24,7 @@ server {
 }
 
 server {
-    listen 443 ssl;
-    http2 on;
+    listen 443 ssl http2;
     server_name stenograph.timkoffy.ru;
 
     ssl_certificate /etc/letsencrypt/live/stenograph.timkoffy.ru/fullchain.pem;
@@ -57,8 +56,7 @@ server {
 }
 
 server {
-    listen 443 ssl;
-    http2 on;
+    listen 443 ssl http2;
     server_name s3.stenograph.timkoffy.ru;
 
     ssl_certificate /etc/letsencrypt/live/stenograph.timkoffy.ru/fullchain.pem;
