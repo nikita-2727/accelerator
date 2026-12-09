@@ -94,8 +94,8 @@ summarize-worker ──HTTP Basic──▶ opencode:4096 ──▶ OpenCode Go
 ```
 
 Контейнер `opencode`:
-- не публикует порт наружу;
-- доступен только по `accelerator-network`;
+- публикует порт только на `127.0.0.1`; снаружи доступен только через VPS nginx;
+- внутри Docker доступен как `opencode:4096`;
 - работает не от root (UID 10001);
 - использует агента `meeting-summary` с полным запретом tools;
 - хранит сессии в volume `opencode_data`; ключ OpenCode Go приходит из `.env`.
@@ -158,6 +158,9 @@ docker volume rm accelerator_opencode_data
 TOTAL_VRAM_GB="4"
 TOTAL_RAM_GB="12"
 MAX_UPLOAD_WORKERS="5"
+HOST_BIND_IP="127.0.0.1"
+FRONTEND_HOST_PORT="8080"
+OPENCODE_PORT="4096"
 
 ASR_MODEL="large-v3-turbo"
 ASR_DEVICE="cuda"
@@ -214,7 +217,52 @@ print(r.status_code, r.text[:200])
 docker compose exec opencode opencode models | grep opencode-go
 ```
 
-## 8. Тесты
+## 8. VPS nginx вместо контейнера
+
+Контейнеров `nginx`, `certbot-init`, `certbot-renew` и `reload-nginx` больше нет. Все сервисы публикуются на localhost VPS, а TLS, ACME и маршрутизацию делает nginx на хосте.
+
+Порты по умолчанию:
+
+| Сервис | Порт на VPS |
+|---|---:|
+| frontend | 8080 |
+| app (Go API) | 8000 |
+| minio S3 | 9000 |
+| minio console | 9001 |
+| postgres | 5432 |
+| denoise | 8001 |
+| diarize | 8002 |
+| asr | 8003 |
+| summarize | 8004 |
+| opencode | 4096 |
+
+Все они биндятся на `HOST_BIND_IP=127.0.0.1`, поэтому снаружи доступны только через nginx.
+
+`backend/nginx.conf.template` — готовый конфиг для хоста:
+- 80 — ACME и редирект на HTTPS;
+- 443 `stenograph.timkoffy.ru` — frontend `127.0.0.1:8080`, `/api/` — `127.0.0.1:8000`;
+- 443 `s3.stenograph.timkoffy.ru` — MinIO `127.0.0.1:9000`;
+- `client_max_body_size 4096M` для загрузки аудио и `0` для S3.
+
+Установка на VPS:
+
+```bash
+sudo cp backend/nginx.conf.template /etc/nginx/sites-available/stenograph.conf
+sudo ln -s /etc/nginx/sites-available/stenograph.conf /etc/nginx/sites-enabled/stenograph.conf
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+Сертификат выпускается certbot уже на хосте, например:
+
+```bash
+sudo certbot certonly --webroot -w /var/www/certbot \
+  -d stenograph.timkoffy.ru -d s3.stenograph.timkoffy.ru
+```
+
+Если `SIZE_LIMIT_AUDIO_MB` меняется, поправить `client_max_body_size` в скопированном nginx-конфиге.
+
+## 9. Тесты
 
 ```bash
 cd backend
@@ -228,7 +276,7 @@ python3 -m py_compile ai/denoise/denoise.py ai/diarize/diarize.py ai/transcribe/
 - `TestOptimizedProcessingRates` — у всех стадий есть положительная оценка скорости;
 - `TestOptimizationEnvTemplate` — в `.env.example` есть все новые переменные.
 
-## 9. Проверка OpenCode
+## 10. Проверка OpenCode
 
 В контейнере `opencode` проверены:
 - `GET /api/info` с Basic Auth;
@@ -240,7 +288,7 @@ python3 -m py_compile ai/denoise/denoise.py ai/diarize/diarize.py ai/transcribe/
 
 Важно: `SUMMARY_WORKDIR` указывает на `/home/opencode`, а не на пустой `/home/opencode/work`. Для пустого каталога API может вернуть пустой список моделей; в домашнем каталоге конфиг и auth видны корректно.
 
-## 10. Ограничения
+## 11. Ограничения
 
 - OpenCode HTTP API помечен экспериментальным. В образе зафиксирована версия 2.5.0; при обновлении проверить `/api/session`, `/api/session/{id}/prompt`, `/api/experimental/session/{id}/wait`.
 - `summarize-worker` зависит от доступности `opencode` по сети; healthcheck `/ready` пингует `/api/info`.
