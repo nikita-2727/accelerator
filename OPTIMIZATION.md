@@ -1,0 +1,254 @@
+# OPTIMIZATION
+
+Ветка: `optimization/consumption` (от `fix`).
+
+Цель: уложить весь пайплайн в **4 ГБ VRAM** на VPS, не тащить на хост OpenCode и не хранить локальную 9B-модель.
+
+## 1. Что изменилось по стадиям
+
+| Стадия | Было | Стало | VRAM |
+|---|---|---|---:|
+| denoise | BS-Roformer, отдельная GPU-модель | ffmpeg-нормализация в mono 16 кГц WAV | 0 |
+| diarize | pyannote 3.1 на GPU | pyannote 3.1 на GPU, добавлен `DIARIZE_DEVICE` | ~2–3 ГБ |
+| transcribe | Qwen3-ASR-1.7B | faster-whisper `large-v3-turbo`, int8 | ~1.5–2.5 ГБ |
+| summarize | локальная Qwen 9B Q6_K | HTTP-запрос в контейнер `opencode` | 0 |
+
+Итого пик VRAM — одна из двух GPU-стадий, потому что у diarize и transcribe `GPUPercent=100` и они идут последовательно. Ориентировочно **2.5–3 ГБ**, остаётся запас под CUDA-контекст.
+
+RAM-квоты уменьшены: denoise 2 ГБ, diarize 4 ГБ, transcribe 3 ГБ, summarize 2 ГБ. Суммарно 11 ГБ, `TOTAL_RAM_GB=12`.
+
+## 2. Denoise
+
+Полноценный denoise убран, потому что на 4 ГБ VRAM он не помещается. Стадия и API остались прежними, меняется только реализация:
+
+```bash
+ffmpeg -i input -vn -ac 1 -ar 16000 -c:a pcm_s16le output.wav
+```
+
+Плюсы:
+- GPU не нужен;
+- на выходе лёгкий mono 16 кГц WAV, который удобен и для pyannote, и для Whisper;
+- часовой файл занимает ~115 МБ вместо ~600 МБ.
+
+Образ `denoise-worker` теперь на `python:3.12-slim` с ffmpeg, без torch и без модели. Скачивать для него ничего не нужно.
+
+## 3. ASR: faster-whisper
+
+`ai/transcribe` переведён с `qwen-asr` на `faster-whisper`:
+
+- модель по умолчанию: `large-v3-turbo`;
+- `ASR_DEVICE=cuda`;
+- `ASR_COMPUTE_TYPE=int8_float16`;
+- `ASR_LANGUAGE=ru`;
+- модель скачивается автоматически при первом запросе в volume `asr_models`.
+
+Репозиторий модели: `mobiuslabsgmbh/faster-whisper-large-v3-turbo` (faster-whisper сам подставляет его для имени `large-v3-turbo`).
+
+Предварительно скачать модель, чтобы не ждать на демо:
+
+```bash
+docker compose --env-file ../env/.env.prod.optimization run --rm asr-worker \
+  python -c "from faster_whisper.utils import download_model; download_model('large-v3-turbo', cache_dir='/models/faster-whisper')"
+```
+
+Если качество Whisper на ваших записях окажется хуже, можно попробовать:
+- `ASR_MODEL=large-v3` — тяжелее, но качество выше;
+- `ASR_MODEL=medium` — легче и быстрее;
+- GigaAM-v2 как отдельную интеграцию, но это больше работы.
+
+## 4. Diarization
+
+Остаётся `pyannote/speaker-diarization-3.1`. Модель маленькая, в 4 ГБ VRAM должна влезть. На всякий случай добавлен `DIARIZE_DEVICE`:
+
+- `auto` — CUDA, если есть, иначе CPU;
+- `cuda`;
+- `cpu` — если на демо не хватит VRAM, диаризация будет медленнее, но пайплайн не встанет.
+
+Модели pyannote скачиваются с Hugging Face. Нужен токен `DIARIZE_HF_TOKEN`, у которого есть доступ к:
+- `pyannote/speaker-diarization-3.1`
+- `pyannote/segmentation-3.0`
+- `pyannote/wespeaker-voxceleb-resnet34-LM`
+
+Прогрев:
+
+```bash
+docker compose --env-file ../env/.env.prod.optimization run --rm diarize-worker \
+  python -c "import os; from pyannote.audio import Pipeline; Pipeline.from_pretrained('pyannote/speaker-diarization-3.1', use_auth_token=os.environ['HF_TOKEN'])"
+```
+
+## 5. Summarize через OpenCode
+
+Локальная LLM и GGUF удалены. `summarize-worker` теперь:
+
+1. скачивает транскрипт из S3;
+2. подготавливает текст;
+3. создаёт HTTP-сессию в контейнере `opencode`;
+4. отправляет промпт;
+5. ждёт завершения;
+6. забирает ответ и кладёт его в S3.
+
+Схема:
+
+```
+summarize-worker ──HTTP Basic──▶ opencode:4096 ──▶ OpenCode Go
+```
+
+Контейнер `opencode`:
+- не публикует порт наружу;
+- доступен только по `accelerator-network`;
+- работает не от root (UID 10001);
+- использует агента `meeting-summary` с полным запретом tools;
+- хранит сессии/авторизацию в volume `opencode_data`.
+
+### Модель суммаризации
+
+Модель задаётся в `.env.prod.optimization`:
+
+```dotenv
+SUMMARY_MODEL="opencode-go/qwen3.8-max"
+```
+
+Формат: `provider/model`, как в выводе `opencode models`.
+
+Варианты:
+- `opencode-go/qwen3.8-max` — качество;
+- `opencode-go/deepseek-v4-pro` — запасной;
+- `opencode-go/qwen3.8-flash` — быстрее/дешевле.
+
+Модель не скачивается локально: запрос уходит в OpenCode Go.
+
+### Авторизация OpenCode
+
+На машине, где OpenCode Go уже авторизован:
+
+```bash
+opencode auth export > opencode-auth.json
+```
+
+На сервере положить файл в:
+
+```text
+backend/secrets/opencode-auth.json
+```
+
+Права:
+
+```bash
+sudo chown 10001:10001 backend/secrets/opencode-auth.json
+sudo chmod 600 backend/secrets/opencode-auth.json
+```
+
+`secrets/` не коммитится, в `.gitignore` уже добавлен. Контейнер импортирует креды при старте через `opencode auth import`.
+
+Если файла нет, контейнер запустится, но будут доступны только бесплатные модели, и `SUMMARY_MODEL` может не найтись. Для демо нужен именно экспорт.
+
+Альтернатива — один раз выполнить:
+
+```bash
+docker compose --env-file ../env/.env.prod.optimization run --rm opencode opencode auth login
+```
+
+## 6. Переменные окружения
+
+Файлы:
+- `backend/.env.example` — шаблон без секретов, закоммичен;
+- `backend/.env.prod` — локальный прод-файл с секретами, в `.gitignore`;
+- `env/.env.prod` — копия для запуска;
+- `env/.env.prod.optimization` — оптимизированный вариант под 4 ГБ.
+
+Ключевые новые переменные:
+
+```dotenv
+TOTAL_VRAM_GB="4"
+TOTAL_RAM_GB="12"
+MAX_UPLOAD_WORKERS="5"
+
+ASR_MODEL="large-v3-turbo"
+ASR_DEVICE="cuda"
+ASR_COMPUTE_TYPE="int8_float16"
+ASR_LANGUAGE="ru"
+
+DIARIZE_DEVICE="auto"
+
+OPENCODE_PASSWORD="change-me"
+SUMMARY_MODEL="opencode-go/qwen3.8-max"
+SUMMARY_AGENT="meeting-summary"
+SUMMARY_TIMEOUT_SECONDS="1800"
+SUMMARY_CHUNK_CHARS="100000"
+```
+
+`OPENCODE_PASSWORD` в оптимизированном `.env.prod` уже сгенерирован случайно. Он используется и сервером `opencode`, и `summarize-worker`, и healthcheck. При смене пароля менять нужно в одном месте — оба контейнера читают одну переменную.
+
+`TOTAL_RAM_GB` подстроить под VPS: для 16 ГБ RAM оставить 12–14, для 32 ГБ — 28–30.
+
+## 7. Запуск
+
+```bash
+cd backend
+
+# 1. креды OpenCode
+mkdir -p secrets
+# положить opencode-auth.json, выставить owner 10001 и chmod 600
+
+# 2. проверить подстановку
+docker compose --env-file ../env/.env.prod.optimization config -q
+
+# 3. собрать и поднять
+docker compose --env-file ../env/.env.prod.optimization up -d --build
+
+# 4. проверить
+docker compose ps
+docker compose logs -f opencode summarize-worker denoise-worker asr-worker diarize-worker
+```
+
+Проверка OpenCode из контейнера:
+
+```bash
+docker compose exec summarize-worker python -c "
+import os, requests
+url=os.environ['OPENCODE_API_URL']
+r=requests.get(url+'/api/info', auth=('opencode', os.environ['OPENCODE_PASSWORD']), timeout=5)
+print(r.status_code, r.text[:200])
+"
+```
+
+Проверка модели:
+
+```bash
+docker compose exec opencode opencode models | grep opencode-go
+```
+
+## 8. Тесты
+
+```bash
+cd backend
+go test ./...
+go vet ./...
+python3 -m py_compile ai/denoise/denoise.py ai/diarize/diarize.py ai/transcribe/transcribe.py ai/summarize/summarize.py
+```
+
+Добавлены тесты:
+- `TestOptimizedStageQuotas` — denoise/summarize не занимают GPU, diarize/transcribe влезают в 4 ГБ, сумма RAM-квот ≤ 12;
+- `TestOptimizedProcessingRates` — у всех стадий есть положительная оценка скорости;
+- `TestOptimizationEnvTemplate` — в `.env.example` есть все новые переменные.
+
+## 9. Проверка OpenCode
+
+В контейнере `opencode` проверены:
+- `GET /api/info` с Basic Auth;
+- `POST /api/session` с агентом `meeting-summary` и моделью `opencode-go/deepseek-v4.1-flash`;
+- `POST /api/session/{id}/prompt`;
+- `POST /api/experimental/session/{id}/wait`;
+- `GET /api/session/{id}/message?type=assistant`;
+- `DELETE /api/session/{id}`.
+
+Важно: `SUMMARY_WORKDIR` указывает на `/home/opencode`, а не на пустой `/home/opencode/work`. Для пустого каталога API может вернуть пустой список моделей; в домашнем каталоге конфиг и auth видны корректно.
+
+## 10. Ограничения
+
+- OpenCode HTTP API помечен экспериментальным. В образе зафиксирована версия 2.5.0; при обновлении проверить `/api/session`, `/api/session/{id}/prompt`, `/api/experimental/session/{id}/wait`.
+- `summarize-worker` зависит от доступности `opencode` по сети; healthcheck `/ready` пингует `/api/info`.
+- Агент без tools обязателен: транскрипт — недоверенный текст.
+- Если на 4 ГБ не хватит диаризации, поставить `DIARIZE_DEVICE=cpu` — медленнее, но без OOM.
+- Denoise больше не удаляет шум, а только нормализует звук. Для демо это осознанный компромисс.
+- Сессии OpenCode удаляются после каждого запроса, но БД может расти; при необходимости чистить volume `opencode_data`.
