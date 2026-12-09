@@ -23,5 +23,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=120s \
+RUN chmod +x /app/entrypoint.sh
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s \
     CMD curl -f http://localhost:8002/ready || exit 1
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD uvicorn diarize:app --host 0.0.0.0 --port ${DIARIZE_PORT}
