@@ -248,6 +248,7 @@ docker compose exec opencode opencode models | grep opencode-go
 
 ```bash
 sudo cp backend/nginx.conf.template /etc/nginx/sites-available/stenograph.conf
+sudo rm -f /etc/nginx/sites-enabled/default
 sudo ln -s /etc/nginx/sites-available/stenograph.conf /etc/nginx/sites-enabled/stenograph.conf
 sudo nginx -t
 sudo systemctl reload nginx
