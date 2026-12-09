@@ -1,0 +1,87 @@
+package tests
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"accelerator/internal/core/config"
+	"accelerator/internal/domains"
+)
+
+// Проверяем, что оптимизация под 4 ГБ VRAM не разъехалась:
+// denoise и summarize не должны занимать GPU, diarize/transcribe — должны.
+func TestOptimizedStageQuotas(t *testing.T) {
+	quotas := config.StageQuotas
+
+	denoise := quotas[string(domains.StatusProcessingDenoise)]
+	if denoise.VRAMGB != 0 || denoise.GPUPercent != 0 {
+		t.Errorf("denoise must not use GPU, got VRAM=%d GPU=%d", denoise.VRAMGB, denoise.GPUPercent)
+	}
+	if denoise.RAMGB <= 0 {
+		t.Error("denoise must reserve RAM for ffmpeg")
+	}
+
+	summarize := quotas[string(domains.StatusProcessingSummarize)]
+	if summarize.VRAMGB != 0 || summarize.GPUPercent != 0 {
+		t.Errorf("summarize must not use GPU, got VRAM=%d GPU=%d", summarize.VRAMGB, summarize.GPUPercent)
+	}
+
+	for _, status := range []domains.TaskStatus{
+		domains.StatusProcessingDiarize,
+		domains.StatusProcessingTranscribe,
+	} {
+		quota := quotas[string(status)]
+		if quota.VRAMGB <= 0 || quota.GPUPercent <= 0 {
+			t.Errorf("%s must use GPU, got VRAM=%d GPU=%d", status, quota.VRAMGB, quota.GPUPercent)
+		}
+		if quota.VRAMGB > 4 {
+			t.Errorf("%s VRAM quota %d exceeds target 4 GB", status, quota.VRAMGB)
+		}
+	}
+
+	// Сумма RAM-квот должна влезать в TOTAL_RAM_GB=12 из .env.prod.optimization.
+	var totalRAM int
+	for _, quota := range quotas {
+		totalRAM += quota.RAMGB
+	}
+	if totalRAM > 12 {
+		t.Errorf("sum of RAM quotas = %d, want <= 12", totalRAM)
+	}
+}
+
+// Оценка времени не должна делить на ноль для новых оптимизированных стадий.
+func TestOptimizedProcessingRates(t *testing.T) {
+	for _, stage := range *config.LoadStageConfig() {
+		if rate := config.MinutesOfAudioPerMinuteOfProcessing[stage.StatusProcessing]; rate <= 0 {
+			t.Errorf("stage %s has no positive processing rate", stage.Name)
+		}
+	}
+}
+
+// .env.example должен содержать все переменные, без которых оптимизированный
+// стек не запустится: opencode, ASR и переключатель устройства диаризации.
+func TestOptimizationEnvTemplate(t *testing.T) {
+	data, err := os.ReadFile("../.env.example")
+	if err != nil {
+		t.Fatalf("read .env.example: %v", err)
+	}
+	env := string(data)
+
+	for _, key := range []string{
+		"TOTAL_VRAM_GB=\"4\"",
+		"TOTAL_RAM_GB=\"12\"",
+		"MAX_UPLOAD_WORKERS=\"5\"",
+		"ASR_MODEL=\"large-v3-turbo\"",
+		"ASR_COMPUTE_TYPE=\"int8_float16\"",
+		"DIARIZE_DEVICE=\"auto\"",
+		"OPENCODE_PASSWORD=",
+		"SUMMARY_MODEL=",
+		"SUMMARY_AGENT=\"meeting-summary\"",
+		"SUMMARY_TIMEOUT_SECONDS=",
+	} {
+		if !strings.Contains(env, key) {
+			t.Errorf(".env.example is missing %q", key)
+		}
+	}
+}
