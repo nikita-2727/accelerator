@@ -3,3 +3,7 @@
 .env.prod
 __pycache__/
 *.pyc
+
+# креды OpenCode Go и другие секреты не коммитим
+secrets/*
+!secrets/.gitkeep
