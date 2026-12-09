@@ -75,13 +75,36 @@ func TestOptimizationEnvTemplate(t *testing.T) {
 		"ASR_MODEL=\"large-v3-turbo\"",
 		"ASR_COMPUTE_TYPE=\"int8_float16\"",
 		"DIARIZE_DEVICE=\"auto\"",
+		"WARMUP_MODELS=\"true\"",
 		"OPENCODE_PASSWORD=",
-		"SUMMARY_MODEL=",
+		"OPENCODE_GO_KEY=",
+		"SUMMARY_MODEL=\"opencode-go/deepseek-v4.1-flash\"",
 		"SUMMARY_AGENT=\"meeting-summary\"",
 		"SUMMARY_TIMEOUT_SECONDS=",
 	} {
 		if !strings.Contains(env, key) {
 			t.Errorf(".env.example is missing %q", key)
+		}
+	}
+}
+
+// Модели должны скачиваться на старте контейнера, а не на первом запросе.
+func TestModelWarmupScripts(t *testing.T) {
+	cases := []struct {
+		path string
+		want string
+	}{
+		{"../ai/transcribe/entrypoint.sh", "download_model"},
+		{"../ai/diarize/entrypoint.sh", "from_pretrained"},
+		{"../ai/opencode/entrypoint.sh", "OPENCODE_GO_KEY"},
+	}
+	for _, tc := range cases {
+		data, err := os.ReadFile(tc.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.path, err)
+		}
+		if !strings.Contains(string(data), tc.want) {
+			t.Errorf("%s does not contain %q", tc.path, tc.want)
 		}
 	}
 }
