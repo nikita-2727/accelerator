@@ -3,59 +3,61 @@ import sys
 import json
 import uuid
 import warnings
+import gc
+import asyncio
 import requests
-import torch
-import gc          # Сборщик мусора
-import asyncio     # Асинхронность
 from pydub import AudioSegment
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from faster_whisper import WhisperModel
 
 
 warnings.filterwarnings("ignore")
 
-# ---------- Переменные окружения для кеша моделей ----------
-# Берем пути напрямую из твоего Dockerfile
-os.environ.setdefault("HF_HOME", "./models/huggingface")
-os.environ.setdefault("MODELSCOPE_CACHE", "./models/modelscope")
+# Модель для 4 ГБ VRAM: large-v3-turbo в int8 занимает примерно 1.5–2.5 ГБ
+# и по качеству на русском близка к large-v3. При первом запросе скачается
+# в ASR_DOWNLOAD_ROOT, поэтому volume asr_models должен быть подключён.
+ASR_MODEL = os.getenv("ASR_MODEL", "large-v3-turbo")
+ASR_DEVICE = os.getenv("ASR_DEVICE", "cuda")
+ASR_COMPUTE_TYPE = os.getenv("ASR_COMPUTE_TYPE", "int8_float16")
+ASR_LANGUAGE = os.getenv("ASR_LANGUAGE", "ru")
+ASR_BEAM_SIZE = int(os.getenv("ASR_BEAM_SIZE", "5"))
+ASR_DOWNLOAD_ROOT = os.getenv("ASR_DOWNLOAD_ROOT", "/models/faster-whisper")
 
-# ---------- Импорт модели ----------
-from qwen_asr import Qwen3ASRModel
 
-MODEL_ID = "Qwen/Qwen3-ASR-1.7B"
-
-# ---------- Жизненный цикл ----------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Убираем загрузку модели при старте
-    print("[INFO] Сервер транскрипции запущен. VRAM свободна. Ожидание запросов...")
+    print(
+        f"[INFO] Сервер транскрипции запущен. model={ASR_MODEL}, "
+        f"device={ASR_DEVICE}, compute={ASR_COMPUTE_TYPE}"
+    )
     yield
 
 app = FastAPI(lifespan=lifespan)
 
-# ---------- Тело запроса ----------
+
 class TranscribeRequest(BaseModel):
     input_url: str         # Presigned GET на JSON диаризации
     denoised_url: str      # Presigned GET на аудио (denoised.wav)
     output_url: str        # Presigned PUT для результата (JSON с текстом)
 
+
 @app.get("/ready")
 async def check_ready():
     return {"status": "ready"}
 
-# ---------- Обработчик (работает с VRAM) ----------
+
 def run_transcription(input_url: str, denoised_url: str, output_url: str, task_id: str):
-    # Временные файлы
     audio_path = f"/tmp/{task_id}_audio.wav"
     diar_json_path = f"/tmp/{task_id}_diar.json"
     result_path = f"/tmp/{task_id}_result.json"
     temp_chunk = f"/tmp/{task_id}_chunk.wav"
-    
+
     asr_model = None
 
     try:
-        # 1. Скачиваем аудио
+        # 1. Скачиваем нормализованное аудио и диаризацию
         print(f"[INFO] Скачивание аудио {denoised_url}")
         r = requests.get(denoised_url, stream=True, timeout=(10, 300))
         r.raise_for_status()
@@ -63,39 +65,29 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
             for chunk in r.iter_content(chunk_size=8192):
                 f.write(chunk)
 
-        # 2. Скачиваем JSON диаризации
         print(f"[INFO] Скачивание диаризации {input_url}")
         r = requests.get(input_url, timeout=(10, 120))
         r.raise_for_status()
         with open(diar_json_path, 'wb') as f:
             f.write(r.content)
 
-        # 3. Читаем сегменты
         with open(diar_json_path, 'r', encoding='utf-8') as f:
             segments = json.load(f)
 
-        # 4. ЗАГРУЗКА МОДЕЛИ В VRAM
-        print(f"[INFO] Загрузка модели ASR {MODEL_ID} в VRAM...")
-        kwargs = {"device_map": "cuda"} if torch.cuda.is_available() else {"device_map": "cpu"}
-        asr_model = Qwen3ASRModel.from_pretrained(MODEL_ID, **kwargs)
+        # 2. Загрузка модели в VRAM. Модель небольшая, но при первом запросе
+        # скачивается из Hugging Face.
+        print(f"[INFO] Загрузка ASR-модели {ASR_MODEL}...")
+        asr_model = WhisperModel(
+            ASR_MODEL,
+            device=ASR_DEVICE,
+            compute_type=ASR_COMPUTE_TYPE,
+            download_root=ASR_DOWNLOAD_ROOT,
+        )
 
-        # Настройка greedy decoding
-        if hasattr(asr_model, "model") and hasattr(asr_model.model, "generation_config"):
-            asr_model.model.generation_config.temperature = 0.2
-            asr_model.model.generation_config.do_sample = False
-            asr_model.model.generation_config.repetition_penalty = 1.2
-            print("[INFO] Greedy search + penalty настроены")
-
-        # 5. Обработка аудио
         full_audio = AudioSegment.from_file(audio_path)
-
-        if torch.cuda.is_available():
-            torch.cuda.reset_peak_memory_stats()
 
         print(f"[INFO] Транскрибация {len(segments)} сегментов...")
 
-        # считаем ошибки ASR: раньше они молча проглатывались, и в конспект
-        # уходила обрезанная стенограмма без единого признака проблемы
         total_chunks = 0
         failed_chunks = 0
 
@@ -116,24 +108,36 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
                     duration=500 - duration_ms,
                     frame_rate=chunk.frame_rate
                 )
+
             full_text = ""
             MAX_CHUNK_MS = 30000  # 30 секунд
+
             for offset_ms in range(0, max(len(chunk), 1), MAX_CHUNK_MS):
                 sub_chunk = chunk[offset_ms : offset_ms + MAX_CHUNK_MS]
                 sub_chunk.export(temp_chunk, format="wav")
 
                 total_chunks += 1
                 try:
-                    results = asr_model.transcribe(audio=temp_chunk)
-                    full_text += results[0].text + " "
+                    # condition_on_previous_text=False убирает зацикливание
+                    # на длинных паузах, VAD не нужен: сегменты уже нарезаны.
+                    whisper_segments, _ = asr_model.transcribe(
+                        temp_chunk,
+                        language=ASR_LANGUAGE or None,
+                        beam_size=ASR_BEAM_SIZE,
+                        vad_filter=False,
+                        condition_on_previous_text=False,
+                        without_timestamps=True,
+                    )
+                    text = " ".join(s.text.strip() for s in whisper_segments).strip()
+                    if text:
+                        full_text += text + " "
                 except Exception as e:
                     failed_chunks += 1
                     print(f"\n[ERROR] Ошибка на сегменте {i}: {e}")
 
             segment["text"] = full_text.strip()
 
-            vram_mb = torch.cuda.max_memory_allocated() / (1024 * 1024) if torch.cuda.is_available() else 0
-            sys.stdout.write(f"\rОбработано: {i+1}/{len(segments)} | Макс VRAM: {vram_mb:.0f} MB   ")
+            sys.stdout.write(f"\rОбработано: {i+1}/{len(segments)}   ")
             sys.stdout.flush()
 
         if total_chunks > 0 and failed_chunks == total_chunks:
@@ -141,7 +145,7 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
         if failed_chunks > 0:
             print(f"[WARN] Не удалось распознать {failed_chunks} из {total_chunks} чанков")
 
-        # 6. Сохранение и загрузка результата
+        # 3. Сохранение и загрузка результата
         with open(result_path, 'w', encoding='utf-8') as f:
             json.dump(segments, f, ensure_ascii=False, indent=2)
 
@@ -158,47 +162,28 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
         print("[SUCCESS] Транскрипция завершена успешно")
 
     finally:
-        # ---------- ВЫГРУЗКА ИЗ VRAM И ОЧИСТКА ----------
-        print("\n[INFO] Выгрузка модели ASR из VRAM...")
-
+        print("\n[INFO] Выгрузка ASR-модели из VRAM...")
         if asr_model is not None:
-            # Перемещаем модель на CPU, чтобы освободить GPU-тензоры
-            try:
-                # Попытка переместить всё, включая вложенные модули
-                if hasattr(asr_model, 'model'):
-                    asr_model.model.to('cpu')
-                elif hasattr(asr_model, 'to'):
-                    asr_model.to('cpu')
-            except Exception as e:
-                print(f"[WARN] Не удалось переместить модель на CPU: {e}")
-            
-            # Удаляем все атрибуты модели, чтобы разорвать ссылки
-            for attr in list(asr_model.__dict__.keys()):
-                try:
-                    delattr(asr_model, attr)
-                except Exception:
-                    pass
-            
-            # Удаляем сам объект
             del asr_model
-            
-            # Сборка мусора и очистка кэша CUDA
             gc.collect()
-            torch.cuda.empty_cache()
-            torch.cuda.synchronize()
             print("[INFO] VRAM успешно освобождена.")
 
-        # Удаляем временные файлы
         for f in [audio_path, diar_json_path, result_path, temp_chunk]:
             if os.path.exists(f):
                 os.remove(f)
+
 
 @app.post("/transcribe")
 async def transcribe(req: TranscribeRequest):
     task_id = str(uuid.uuid4())[:8]
     try:
-        # Запускаем в отдельном потоке, дожидаясь полного завершения
-        await asyncio.to_thread(run_transcription, req.input_url, req.denoised_url, req.output_url, task_id)
+        await asyncio.to_thread(
+            run_transcription,
+            req.input_url,
+            req.denoised_url,
+            req.output_url,
+            task_id,
+        )
         return {"status": "ok"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
