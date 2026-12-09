@@ -11,6 +11,9 @@ if [ "${WARMUP_MODELS:-true}" = "true" ]; then
     echo "[INFO] Прогрев pyannote speaker-diarization-3.1..."
     python - <<'PY'
 import os
+# diarize.py применяет патчи совместимости torchaudio до импорта pyannote;
+# без этого Pipeline.from_pretrained может упасть на свежем torchaudio.
+import diarize  # noqa: F401
 from pyannote.audio import Pipeline
 
 token = os.environ.get("HF_TOKEN")
