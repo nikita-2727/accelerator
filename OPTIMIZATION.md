@@ -163,17 +163,19 @@ ASR_MODEL="large-v3-turbo"
 ASR_DEVICE="cuda"
 ASR_COMPUTE_TYPE="int8_float16"
 ASR_LANGUAGE="ru"
+WARMUP_MODELS="true"
 
 DIARIZE_DEVICE="auto"
 
 OPENCODE_PASSWORD="change-me"
+OPENCODE_GO_KEY="change-me"
 SUMMARY_MODEL="opencode-go/deepseek-v4.1-flash"
 SUMMARY_AGENT="meeting-summary"
 SUMMARY_TIMEOUT_SECONDS="1800"
 SUMMARY_CHUNK_CHARS="100000"
 ```
 
-`OPENCODE_PASSWORD` в оптимизированном `.env.prod` уже сгенерирован случайно. Он используется и сервером `opencode`, и `summarize-worker`, и healthcheck. При смене пароля менять нужно в одном месте — оба контейнера читают одну переменную.
+`OPENCODE_PASSWORD` в оптимизированном `.env.prod` уже сгенерирован случайно. Он используется и сервером `opencode`, и `summarize-worker`, и healthcheck. `OPENCODE_GO_KEY` — ключ OpenCode Go из `opencode auth export`; он уже подставлен в оптимизированный env. При смене ключа удалить volume `opencode_data`, иначе старый ключ останется в auth-базе.
 
 `TOTAL_RAM_GB` подстроить под VPS: для 16 ГБ RAM оставить 12–14, для 32 ГБ — 28–30.
 
@@ -182,20 +184,18 @@ SUMMARY_CHUNK_CHARS="100000"
 ```bash
 cd backend
 
-# 1. креды OpenCode
-mkdir -p secrets
-# положить opencode-auth.json, выставить owner 10001 и chmod 600
-
-# 2. проверить подстановку
+# 1. проверить подстановку
 docker compose --env-file ../env/.env.prod.optimization config -q
 
-# 3. собрать и поднять
+# 2. собрать и поднять
 docker compose --env-file ../env/.env.prod.optimization up -d --build
 
-# 4. проверить
+# 3. проверить
 docker compose ps
 docker compose logs -f opencode summarize-worker denoise-worker asr-worker diarize-worker
 ```
+
+При первом запуске entrypoint'ы ASR и diarize скачивают модели в `asr_models` и `diarize_models`. Это происходит до старта uvicorn, поэтому `docker compose up` может занять несколько минут; healthcheck ждёт до 300 секунд. Повторные запуски используют volume и проходят быстро.
 
 Проверка OpenCode из контейнера:
 

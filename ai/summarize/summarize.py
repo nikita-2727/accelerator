@@ -43,7 +43,7 @@ class SummarizeRequest(BaseModel):
 
 
 def parse_model_ref(ref: str) -> tuple[str, str]:
-    """opencode-go/deepseek-v4.1-flash -> (opencode-go, qwen3.8-max)."""
+    """opencode-go/deepseek-v4.1-flash -> (opencode-go, deepseek-v4.1-flash)."""
     if "/" not in ref:
         raise RuntimeError(
             f"SUMMARY_MODEL должен быть в формате provider/model, получено: {ref}"
