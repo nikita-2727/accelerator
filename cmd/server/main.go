@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	adminService "accelerator/internal/features/admin/service"
 	authService "accelerator/internal/features/auth/service"
@@ -81,14 +82,26 @@ func main() {
 		cfg.PresignedPublicHostName,
 	)
 	if err != nil {
+		// без MinIO приложение не сможет ни загрузить аудио, ни выдать результаты,
+		// поэтому лучше упасть сразу, чем работать с nil-клиентом
 		slog.Error("Ошибка при инициализации клиента minio:", "err", err)
+		os.Exit(1)
 	}
 
 	pool, err := pgxpool.New(context.Background(), cfg.DBDSN) // создаем пул соединений
-	defer func() { pool.Close() }()                           // перед завершением работы закрываем соединение с базой данных
 	if err != nil {
 		slog.Error("Не удалось создать пул соединений с базой данных:", "err", err)
+		os.Exit(1)
 	}
+	defer func() { pool.Close() }() // перед завершением работы закрываем соединение с базой данных
+
+	pingCtx, cancelPing := context.WithTimeout(context.Background(), 10*time.Second)
+	if err := pool.Ping(pingCtx); err != nil {
+		cancelPing()
+		slog.Error("База данных недоступна:", "err", err)
+		os.Exit(1)
+	}
+	cancelPing()
 
 	// инициализируем все модули приложения
 
@@ -105,6 +118,18 @@ func main() {
 	patternsTrans := patternsTransport.NewPatternsTransport(patternsServ, validate)
 
 	tasksRepo := tasksRepository.NewTasksRepo(pool)
+
+	// после падения/рестарта в processing-статусах могли остаться задачи,
+	// возвращаем их в очередь, иначе они зависнут там навсегда
+	recoverCtx, cancelRecover := context.WithTimeout(context.Background(), 30*time.Second)
+	recovered, err := tasksRepo.RecoverInterruptedTasks(recoverCtx)
+	cancelRecover()
+	if err != nil {
+		slog.Error("Не удалось восстановить прерванные задачи:", "err", err)
+	} else if recovered > 0 {
+		slog.Info("Прерванные задачи возвращены в очередь", "count", recovered)
+	}
+
 	tasksServ := tasksService.NewTasksService(tasksRepo, minioClient, cfg)
 	// создаем семафор для хэндлера загрузки
 	uploadChanWorkers := make(chan struct{}, cfg.MaxUploadWorkers)

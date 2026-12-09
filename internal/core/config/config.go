@@ -30,6 +30,7 @@ type Config struct {
 	LimitUploadAudioMinutes  time.Duration
 	MaxUploadWorkers         int
 	AIWorkersTimeoutHour     time.Duration
+	AIWorkersMaxAttempts     int
 	LimitAudioURLMinuts      time.Duration
 	LimitLoadDurationSeconds time.Duration
 
@@ -59,13 +60,14 @@ func LoadConfig() *Config {
 		MinioSSL:                getEnvBool("S3_USESSL", false),
 		PresignedPublicHostName: getEnvString("PRESIGNED_PUBLIC_HOST_NAME", "localhost:9000"),
 
-		DBDSN:                   getEnvString("DB_DSN", "postgres://nikita:1423qewr@postgres:5432/accelerator"),
-		SizeLimitAudioMB:        getEnvInt("SIZE_LIMIT_AUDIO_MB", 1024),
-		GeneratePasswordLength:  getEnvInt("GENERATE_PASSWORD_LENGTH", 10),
-		LimitUploadAudioMinutes: getEnvDuration("LIMIT_UPLOAD_AUDIO_MINUTE", 30) * time.Minute,
-		MaxUploadWorkers:        getEnvInt("MAX_UPLOAD_WORKERS", 20),
-		AIWorkersTimeoutHour:    getEnvDuration("AI_WORKERS_HTTP_TIMEOUT_HOURS", 2) * time.Hour,
-		LimitAudioURLMinuts:     getEnvDuration("LIMIT_AUDIO_URL_MINUTS", 60) * time.Minute,
+		DBDSN:                    getEnvString("DB_DSN", "postgres://nikita:1423qewr@postgres:5432/accelerator"),
+		SizeLimitAudioMB:         getEnvInt("SIZE_LIMIT_AUDIO_MB", 1024),
+		GeneratePasswordLength:   getEnvInt("GENERATE_PASSWORD_LENGTH", 10),
+		LimitUploadAudioMinutes:  getEnvDuration("LIMIT_UPLOAD_AUDIO_MINUTE", 120) * time.Minute,
+		MaxUploadWorkers:         getEnvInt("MAX_UPLOAD_WORKERS", 20),
+		AIWorkersTimeoutHour:     getEnvDuration("AI_WORKERS_HTTP_TIMEOUT_HOURS", 2) * time.Hour,
+		AIWorkersMaxAttempts:     getEnvInt("AI_WORKERS_MAX_ATTEMPTS", 3),
+		LimitAudioURLMinuts:      getEnvDuration("LIMIT_AUDIO_URL_MINUTS", 60) * time.Minute,
 		LimitLoadDurationSeconds: getEnvDuration("LIMIT_LOAD_DURATION_SECONDS", 30) * time.Second,
 
 		TotalVRAMGB: getEnvInt("TOTAL_VRAM_GB", 12),

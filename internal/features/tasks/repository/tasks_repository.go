@@ -145,6 +145,61 @@ func (r *TasksRepo) UpdateTaskResult(ctx context.Context, taskID string, resultJ
 	return nil
 }
 
+// UpdateTaskResultAndStatus атомарно записывает result_json и финальный статус.
+// Отдельный метод нужен, чтобы клиент не поймал промежуточное состояние:
+// статус done уже есть, а результата в json ещё нет.
+func (r *TasksRepo) UpdateTaskResultAndStatus(ctx context.Context, taskID, status string, resultJSON []byte) error {
+	query := `
+        UPDATE tasks
+        SET result_json = $1,
+            status = $2,
+            completed_at = NOW(),
+            stage_entered_at = NOW(),
+            updated_at = NOW()
+        WHERE id = $3;
+    `
+	result, err := r.pool.Exec(ctx, query, resultJSON, status, taskID)
+	if err != nil {
+		return fmt.Errorf("update task result and status: %w", err)
+	}
+	if !result.Update() {
+		return error_type.NewNotFound("Задача не найдена")
+	}
+	return nil
+}
+
+// RecoverInterruptedTasks возвращает в очередь задачи, которые остались в
+// processing-статусах после падения или перезапуска приложения.
+// processing_upload переводим в error_upload: файла в S3 может ещё не быть,
+// поэтому автоматически продолжать такую загрузку нельзя.
+func (r *TasksRepo) RecoverInterruptedTasks(ctx context.Context) (int64, error) {
+	query := `
+        UPDATE tasks
+        SET status = CASE status
+                WHEN 'processing_denoise' THEN 'pending_denoise'
+                WHEN 'processing_diarize' THEN 'pending_diarize'
+                WHEN 'processing_transcribe' THEN 'pending_transcribe'
+                WHEN 'processing_summarize' THEN 'pending_summarize'
+                WHEN 'processing_upload' THEN 'error_upload'
+                ELSE status
+            END,
+            stage_entered_at = NOW(),
+            updated_at = NOW()
+        WHERE status IN (
+            'processing_upload',
+            'processing_denoise',
+            'processing_diarize',
+            'processing_transcribe',
+            'processing_summarize'
+        );
+    `
+	result, err := r.pool.Exec(ctx, query)
+	if err != nil {
+		return 0, fmt.Errorf("recover interrupted tasks: %w", err)
+	}
+	return result.RowsAffected(), nil
+}
+
 // ================================== ПОЛУЧЕНИЕ СТАТУСА ЗАДАЧИ ===================================
 
 func (repo *TasksRepo) SelectTaskStatus(ctx context.Context, taskID string) (string, error) {
@@ -682,7 +737,6 @@ func (repo *TasksRepo) HasPendingTasks(ctx context.Context, status string) (bool
 	}
 	return exists, nil
 }
-
 
 // возвращает ID единственного креатора
 func (repo *TasksRepo) SelectCreatorID(ctx context.Context) (string, error) {
