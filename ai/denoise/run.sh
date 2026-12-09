@@ -1,12 +1,9 @@
-# для одноразового запуска, прокидывает локальную папку и gpu
+# для одноразового запуска
 #!/bin/bash
-echo "Сборка Docker-образа..."
+echo "Сборка Docker-образа нормализации..."
 docker build -t denoise-worker .
 
-echo "Запуск пайплайна шумоподавления речи через Docker..."
-# Пробрасываем текущую папку внутрь контейнера, чтобы он видел app/input.wav и сохранял модели
-docker run --rm \
-    --gpus all \
-    -v "$(pwd)":/workspace \
+echo "Запуск ffmpeg-нормализации..."
+docker run --rm -p 8001:8001 \
+    -e DENOISE_PORT=8001 \
     denoise-worker
-    
