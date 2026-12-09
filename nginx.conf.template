@@ -2,7 +2,8 @@
 # Этот порт остаётся для случаев, когда TLS терминирует Yandex и
 # пробрасывает запросы сюда по HTTP.
 server {
-    listen 8080 http2;
+    listen 8080;
+    http2 on;
     server_name букволов-ии.рф www.букволов-ии.рф
                 xn----9sbda5aajj0ab4c.xn--p1ai
                 www.xn----9sbda5aajj0ab4c.xn--p1ai;
@@ -29,7 +30,8 @@ server {
 
 # HTTP-бэкенд для MinIO (поддомен s3)
 server {
-    listen 8080 http2;
+    listen 8080;
+    http2 on;
     server_name s3.букволов-ии.рф s3.xn----9sbda5aajj0ab4c.xn--p1ai;
 
     client_max_body_size 0;
@@ -65,7 +67,8 @@ server {
 # HTTPS-вход на основной домен. Нужен, если сертификат выпускается
 # локально через certbot, а не терминируется на стороне Yandex.
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name букволов-ии.рф www.букволов-ии.рф
                 xn----9sbda5aajj0ab4c.xn--p1ai
                 www.xn----9sbda5aajj0ab4c.xn--p1ai;
@@ -98,7 +101,8 @@ server {
 # HTTPS-вход на MinIO. Host обязательно должен совпадать с хостом,
 # под который подписаны presigned URL, иначе MinIO вернёт 403.
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name s3.букволов-ии.рф s3.xn----9sbda5aajj0ab4c.xn--p1ai;
 
     ssl_certificate /etc/letsencrypt/live/xn----9sbda5aajj0ab4c.xn--p1ai/fullchain.pem;
