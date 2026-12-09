@@ -40,7 +40,7 @@ ffmpeg -i input -vn -ac 1 -ar 16000 -c:a pcm_s16le output.wav
 - `ASR_DEVICE=cuda`;
 - `ASR_COMPUTE_TYPE=int8_float16`;
 - `ASR_LANGUAGE=ru`;
-- модель скачивается автоматически при первом запросе в volume `asr_models`.
+- модель скачивается автоматически entrypoint-ом при первом старте контейнера в volume `asr_models`; до первого запроса она уже готова.
 
 Репозиторий модели: `mobiuslabsgmbh/faster-whisper-large-v3-turbo` (faster-whisper сам подставляет его для имени `large-v3-turbo`).
 
