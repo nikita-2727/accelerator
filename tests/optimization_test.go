@@ -72,6 +72,9 @@ func TestOptimizationEnvTemplate(t *testing.T) {
 		"TOTAL_VRAM_GB=\"4\"",
 		"TOTAL_RAM_GB=\"12\"",
 		"MAX_UPLOAD_WORKERS=\"5\"",
+		"HOST_BIND_IP=\"127.0.0.1\"",
+		"FRONTEND_HOST_PORT=\"8080\"",
+		"OPENCODE_PORT=\"4096\"",
 		"ASR_MODEL=\"large-v3-turbo\"",
 		"ASR_COMPUTE_TYPE=\"int8_float16\"",
 		"DIARIZE_DEVICE=\"auto\"",
@@ -105,6 +108,26 @@ func TestModelWarmupScripts(t *testing.T) {
 		}
 		if !strings.Contains(string(data), tc.want) {
 			t.Errorf("%s does not contain %q", tc.path, tc.want)
+		}
+	}
+}
+
+// В local/nginx не должно остаться контейнеров nginx/certbot: TLS и прокси
+// живут на хосте, а compose только публикует порты на localhost.
+func TestComposeHasNoNginxContainers(t *testing.T) {
+	data, err := os.ReadFile("../docker-compose.yml")
+	if err != nil {
+		t.Fatalf("read docker-compose.yml: %v", err)
+	}
+	compose := string(data)
+	for _, forbidden := range []string{"accelerator-nginx", "certbot-init", "certbot-renew", "reload-nginx"} {
+		if strings.Contains(compose, forbidden) {
+			t.Errorf("docker-compose.yml still contains %q", forbidden)
+		}
+	}
+	for _, want := range []string{"HOST_BIND_IP", "FRONTEND_HOST_PORT", "OPENCODE_PORT"} {
+		if !strings.Contains(compose, want) {
+			t.Errorf("docker-compose.yml is missing %q", want)
 		}
 	}
 }
