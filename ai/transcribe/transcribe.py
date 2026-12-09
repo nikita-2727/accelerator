@@ -68,10 +68,10 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
         segments = json.load(f)
 
     # Каждому сегменту присваиваем случайный текст
-    for segment in segments:
-        segment["text"] = random.choice(MOCK_PHRASES)
+    for index, segment in enumerate(segments):
+        segment["text"] = MOCK_PHRASES[index % len(MOCK_PHRASES)]
 
-    sleep(10)
+    sleep(3)
 
     # Сохранение и загрузка результата
     with open(result_path, 'w', encoding='utf-8') as f:

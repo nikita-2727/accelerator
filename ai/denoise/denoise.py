@@ -40,7 +40,7 @@ def process_denoise(input_url: str, output_url: str, task_id: str):
             f.write(chunk)
 
     # ЖДЕМ
-    sleep(10)
+    sleep(4)
 
     print("[INFO] Отправка готового файла в хранилище...")
     with open(local_input, 'rb') as fout:

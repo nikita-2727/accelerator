@@ -132,7 +132,7 @@ def run_summarization(input_url: str, output_url: str, prompt: str, task_id: str
         json.dump(result_data, f, ensure_ascii=False, indent=2)
 
     # ЖДЕМ 
-    sleep(10)
+    sleep(3)
 
     # 5. Загрузка результата
     print(f"[INFO] Отправка саммари...")

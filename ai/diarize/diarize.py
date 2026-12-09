@@ -52,7 +52,7 @@ def run_diarization(input_url: str, output_url: str, task_id: str):
         current_time += duration
 
     # ЖДЕМ
-    sleep(10)
+    sleep(4)
 
     # Сохраняем результат в JSON и загружаем обратно
     with open(local_json, 'w', encoding='utf-8') as f:

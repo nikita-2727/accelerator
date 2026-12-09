@@ -19,3 +19,24 @@
 {"time":"2026-09-12T20:54:37.528274003Z","level":"ERROR","msg":"sending HTTP error","status":401,"client_message":"user not found","internal_error":null}
 {"time":"2026-09-12T20:55:04.173471646Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
 {"time":"2026-09-12T20:55:31.778661658Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Ошибка во входных данных","internal_error":null}
+{"time":"2026-11-19T16:45:04.686000737Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T16:45:36.618609031Z","level":"ERROR","msg":"sending HTTP error","status":401,"client_message":"Invalid login or password","internal_error":null}
+{"time":"2026-11-19T16:46:20.572928777Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Ошибка во входных данных","internal_error":null}
+{"time":"2026-11-19T16:47:21.146085615Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"ошибка во входных данных","internal_error":null}
+{"time":"2026-11-19T17:02:56.194513114Z","level":"ERROR","msg":"sending HTTP error","status":401,"client_message":"user not found","internal_error":null}
+{"time":"2026-11-19T17:05:55.914530544Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T17:22:01.900130188Z","level":"ERROR","msg":"sending HTTP error","status":401,"client_message":"Невалидный access токен","internal_error":null}
+{"time":"2026-11-19T17:40:17.905864958Z","level":"ERROR","msg":"sending HTTP error","status":401,"client_message":"user not found","internal_error":null}
+{"time":"2026-11-19T17:48:57.877028669Z","level":"ERROR","msg":"sending HTTP error","status":404,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T17:58:57.90272704Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T18:06:56.814659126Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T18:09:16.90895256Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T18:12:37.411961911Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T18:34:51.963278865Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T18:36:40.760450723Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T18:44:31.700080793Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T19:15:58.968378548Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T19:24:12.465611169Z","level":"ERROR","msg":"sending HTTP error","status":401,"client_message":"user not found","internal_error":null}
+{"time":"2026-11-19T19:25:33.930857053Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T19:29:03.025199357Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}
+{"time":"2026-11-19T19:36:26.01222255Z","level":"ERROR","msg":"sending HTTP error","status":400,"client_message":"Страница не найдена","internal_error":null}

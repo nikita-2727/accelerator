@@ -19,7 +19,7 @@ services:
       - accelerator-network
 
   minio:
-    image: quay.io/minio/minio:latest
+    image: ifirestone/minio:latest
     container_name: accelerator-minio
     command: server /data --console-address ":9001"
     environment: # образ сам создаст пользователя с таким паролем
