@@ -30,3 +30,8 @@ RUN mkdir -p /app/models && \
     python3.12 -c "from audio_separator.separator import Separator; Separator(model_file_dir='/app/models').download_model_files('model_bs_roformer_ep_317_sdr_12.9755.ckpt')"
 
 COPY . .
+
+# Compose тоже проверяет /ready, но healthcheck в образе полезен и при
+# запуске контейнера без compose
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s \
+    CMD curl -f http://localhost:8001/ready || exit 1

@@ -57,7 +57,7 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
     try:
         # 1. Скачиваем аудио
         print(f"[INFO] Скачивание аудио {denoised_url}")
-        r = requests.get(denoised_url, stream=True)
+        r = requests.get(denoised_url, stream=True, timeout=(10, 300))
         r.raise_for_status()
         with open(audio_path, 'wb') as f:
             for chunk in r.iter_content(chunk_size=8192):
@@ -65,7 +65,7 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
 
         # 2. Скачиваем JSON диаризации
         print(f"[INFO] Скачивание диаризации {input_url}")
-        r = requests.get(input_url)
+        r = requests.get(input_url, timeout=(10, 120))
         r.raise_for_status()
         with open(diar_json_path, 'wb') as f:
             f.write(r.content)
@@ -94,6 +94,11 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
 
         print(f"[INFO] Транскрибация {len(segments)} сегментов...")
 
+        # считаем ошибки ASR: раньше они молча проглатывались, и в конспект
+        # уходила обрезанная стенограмма без единого признака проблемы
+        total_chunks = 0
+        failed_chunks = 0
+
         for i, segment in enumerate(segments):
             start_ms = int(segment["start"] * 1000)
             end_ms = int(segment["end"] * 1000)
@@ -117,10 +122,12 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
                 sub_chunk = chunk[offset_ms : offset_ms + MAX_CHUNK_MS]
                 sub_chunk.export(temp_chunk, format="wav")
 
+                total_chunks += 1
                 try:
                     results = asr_model.transcribe(audio=temp_chunk)
                     full_text += results[0].text + " "
                 except Exception as e:
+                    failed_chunks += 1
                     print(f"\n[ERROR] Ошибка на сегменте {i}: {e}")
 
             segment["text"] = full_text.strip()
@@ -129,13 +136,23 @@ def run_transcription(input_url: str, denoised_url: str, output_url: str, task_i
             sys.stdout.write(f"\rОбработано: {i+1}/{len(segments)} | Макс VRAM: {vram_mb:.0f} MB   ")
             sys.stdout.flush()
 
+        if total_chunks > 0 and failed_chunks == total_chunks:
+            raise RuntimeError("ASR не смогла распознать ни одного чанка")
+        if failed_chunks > 0:
+            print(f"[WARN] Не удалось распознать {failed_chunks} из {total_chunks} чанков")
+
         # 6. Сохранение и загрузка результата
         with open(result_path, 'w', encoding='utf-8') as f:
             json.dump(segments, f, ensure_ascii=False, indent=2)
 
         print(f"\n[INFO] Загрузка результата в {output_url}")
         with open(result_path, 'rb') as fout:
-            resp = requests.put(output_url, data=fout)
+            resp = requests.put(
+                output_url,
+                data=fout,
+                headers={"Content-Type": "application/json"},
+                timeout=(10, 300),
+            )
             resp.raise_for_status()
 
         print("[SUCCESS] Транскрипция завершена успешно")

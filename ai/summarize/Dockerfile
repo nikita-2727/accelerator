@@ -26,4 +26,9 @@ RUN pip install --no-cache-dir llama-cpp-python
 
 COPY . .
 
-CMD ["uvicorn", "summarize:app", "--host", "0.0.0.0", "--port", "${SUMMARY_PORT}"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s \
+    CMD curl -f http://localhost:8004/ready || exit 1
+
+# shell-форма нужна, чтобы ${SUMMARY_PORT} реально подставился из окружения:
+# exec-форма не раскрывает переменные
+CMD uvicorn summarize:app --host 0.0.0.0 --port ${SUMMARY_PORT}

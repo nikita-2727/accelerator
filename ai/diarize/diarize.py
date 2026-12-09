@@ -101,7 +101,7 @@ def run_diarization(input_url: str, output_url: str, task_id: str):
     try:
         # 1. Скачиваем аудио
         print(f"[INFO] Скачивание аудио {input_url}")
-        r = requests.get(input_url, stream=True)
+        r = requests.get(input_url, stream=True, timeout=(10, 300))
         r.raise_for_status()
         with open(local_audio, 'wb') as f:
             for chunk in r.iter_content(chunk_size=8192):
@@ -152,7 +152,12 @@ def run_diarization(input_url: str, output_url: str, task_id: str):
 
         print(f"[INFO] Загрузка результата по presigned PUT...")
         with open(local_json, 'rb') as fout:
-            resp = requests.put(output_url, data=fout)
+            resp = requests.put(
+                output_url,
+                data=fout,
+                headers={"Content-Type": "application/json"},
+                timeout=(10, 300),
+            )
             resp.raise_for_status()
         print("[SUCCESS] Диаризация завершена успешно")
 

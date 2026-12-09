@@ -12,12 +12,15 @@ from audio_separator.separator import Separator
 
 # Возвращаем пути как в твоем compose
 models_dir = "/app/models"
-ram_disk = "/dev/shm"
+# /dev/shm в Docker по умолчанию всего 64 МБ, поэтому длинный WAV туда
+# не влезает. Пишем в /tmp, а при желании ускориться можно задать
+# DENOISE_OUTPUT_DIR=/dev/shm и увеличить shm_size в compose.
+output_dir = os.getenv("DENOISE_OUTPUT_DIR", "/tmp")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     os.makedirs(models_dir, exist_ok=True)
-    os.makedirs(ram_disk, exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
     print("[INFO] Сервер запущен. VRAM свободна. Ожидание запросов от Go-бэкенда...")
     yield
 
@@ -40,7 +43,7 @@ def process_denoise(input_url: str, output_url: str, task_id: str):
 
     try:
         print(f"[INFO] Скачивание аудио {input_url}")
-        r = requests.get(input_url, stream=True)
+        r = requests.get(input_url, stream=True, timeout=(10, 300))
         r.raise_for_status()
         with open(local_input, 'wb') as f:
             for chunk in r.iter_content(chunk_size=8192):
@@ -48,7 +51,7 @@ def process_denoise(input_url: str, output_url: str, task_id: str):
 
         print("[INFO] Инициализация движка и загрузка модели в VRAM...")
         separator = Separator(
-            output_dir=ram_disk,
+            output_dir=output_dir,
             output_format="WAV",
             output_single_stem="vocals", 
             use_autocast=True,
@@ -76,7 +79,14 @@ def process_denoise(input_url: str, output_url: str, task_id: str):
 
         print("[INFO] Отправка готового файла в хранилище...")
         with open(local_output_final, 'rb') as fout:
-            resp = requests.put(output_url, data=fout)
+            # Content-Type обязателен: без него MinIO отдаёт octet-stream,
+            # и браузерный <audio> может отказаться играть файл
+            resp = requests.put(
+                output_url,
+                data=fout,
+                headers={"Content-Type": "audio/wav"},
+                timeout=(10, 1800),
+            )
             resp.raise_for_status()
         print("[SUCCESS] Денойзинг завершён.")
 
