@@ -6,8 +6,8 @@ services:
       POSTGRES_USER: "${POSTGRES_USER}" 
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
       POSTGRES_DB: "${POSTGRES_DB}"
-    ports: # пробрасываем порт из контейнера на локальную машину, чтобы можно было подключиться вне контейнера
-      - "5432:${POSTGRES_PORT}"
+    # порт наружу не пробрасываем: в прод база должна быть доступна только
+    # из docker-сети. Для отладки можно временно вернуть "5432:5432".
     volumes: # сохраняем данные с бд из контейнера в папку на локальной машине, чтобы не стирались при перезагрузке контейнера
       - postgres_data:/var/lib/postgresql/data
     healthcheck: # проверка, работает ли база данных каждые n секунд
@@ -15,6 +15,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
     networks: # подключаем к созданной локальной сети, чтобы контейнеры могли общаться между собой 
       - accelerator-network
 
@@ -33,6 +34,13 @@ services:
       - "${S3_CONSOLE_PORT}"
     volumes: # также прокидываем общую папку, чтобы данные не удалялись
       - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
     networks:
       - accelerator-network
 
@@ -84,6 +92,7 @@ services:
       LIMIT_UPLOAD_AUDIO_MINUTE: "${LIMIT_UPLOAD_AUDIO_MINUTE}"   # Config.LimitUploadAudioMinutes (минуты)
       MAX_UPLOAD_WORKERS: "${MAX_UPLOAD_WORKERS}"                 # Config.MaxUploadWorkers
       AI_WORKERS_HTTP_TIMEOUT_HOURS: "${AI_WORKERS_HTTP_TIMEOUT_HOURS}" # Config.AIWorkersTimeoutHour (часы)
+      AI_WORKERS_MAX_ATTEMPTS: "${AI_WORKERS_MAX_ATTEMPTS}"       # Config.AIWorkersMaxAttempts
       LIMIT_AUDIO_URL_MINUTS: "${LIMIT_AUDIO_URL_MINUTS}"         # Config.LimitAudioURLMinuts (минуты)
       LIMIT_LOAD_DURATION_SECONDS: "${LIMIT_LOAD_DURATION_SECONDS}" 
 
@@ -101,10 +110,19 @@ services:
     expose:
       - "${GO_SERVER_PORT}"
     depends_on:
-      migrate: # ждем пока миграции успешно применятся и запустится объектное хранилище
+      migrate: # ждем пока миграции успешно применятся
         condition: service_completed_successfully
-      minio:
-        condition: service_started
+      minio: # и пока MinIO не будет реально готов принимать запросы
+        condition: service_healthy
+      denoise-worker:
+        condition: service_healthy
+      diarize-worker:
+        condition: service_healthy
+      asr-worker:
+        condition: service_healthy
+      summarize-worker:
+        condition: service_healthy
+    restart: unless-stopped
     networks:
       - accelerator-network
 
@@ -114,8 +132,14 @@ services:
       context: ./ai/denoise   # путь к папке с Dockerfile и кодом
       dockerfile: Dockerfile
     container_name: accelerator-denoise-worker
+    environment:
+      # /tmp надёжнее /dev/shm: по умолчанию Docker даёт shm всего 64 МБ,
+      # и длинный WAV туда не влезает. Если хочется скорости — поставить
+      # /dev/shm и увеличить shm_size ниже.
+      DENOISE_OUTPUT_DIR: "/tmp"
     volumes: # один раз загружаем модель и сохраняем в valume, чтобы не загружать несколько раз заново
     - denoise_models:/app/models
+    shm_size: "2gb"
     expose:    # в локальной сети итак все приложения видят порты друг друга, это просто как документация
     - "${DENOISE_PORT}"   # просто подсказка, реальной безопасности не добавляет
     # Важно: поддержка GPU
@@ -129,9 +153,6 @@ services:
 
     command: uvicorn denoise:app --host 0.0.0.0 --port ${DENOISE_PORT} # команда запуска
     restart: unless-stopped
-    depends_on:
-      app:
-        condition: service_started
     networks:
       - accelerator-network
 
@@ -157,9 +178,6 @@ services:
 
     command: uvicorn diarize:app --host 0.0.0.0 --port ${DIARIZE_PORT} # команда запуска
     restart: unless-stopped
-    depends_on:
-      app:
-        condition: service_started
     networks:
       - accelerator-network
 
@@ -186,9 +204,6 @@ services:
 
     command: uvicorn transcribe:app --host 0.0.0.0 --port ${TRANSCRIBE_PORT} # команда запуска
     restart: unless-stopped
-    depends_on:
-      app:
-        condition: service_started
     networks:
       - accelerator-network
 
@@ -200,6 +215,9 @@ services:
     container_name: accelerator-summarize-worker
     environment:
       LOCAL_MODEL_PATH: "/models/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf" # путь внутри контейнера к локальной модели
+      SUMMARY_N_CTX: "${SUMMARY_N_CTX:-16384}"
+      SUMMARY_MAX_TOKENS: "${SUMMARY_MAX_TOKENS:-4096}"
+      SUMMARY_CHUNK_CHARS: "${SUMMARY_CHUNK_CHARS:-24000}"
     volumes:
       - ./ai/summarize/models:/models # папка с моделями на хосте
     expose:
@@ -214,9 +232,6 @@ services:
     
     command: uvicorn summarize:app --host 0.0.0.0 --port ${SUMMARIZE_PORT} # команда запуска
     restart: unless-stopped
-    depends_on:
-      app:
-        condition: service_started
     networks:
       - accelerator-network
 
@@ -228,9 +243,6 @@ services:
     container_name: accelerator-frontend
     expose:
       - "${FRONTEND_PORT}" # nginx сам перенаправит порт в контейнер frontend на 80
-    depends_on:
-      app:
-        condition: service_started
     networks:
       - accelerator-network
     restart: unless-stopped
@@ -248,9 +260,9 @@ services:
       - certbot-www:/var/www/certbot:ro
       - ./nginx-entrypoint.sh:/docker-entrypoint.d/00-cert-init.sh:rw   # монтируем наш скрипт, чтобы он запукался при запуске с базовыми настройками и сертификатами
     ports:
-      - "80:80" # перенаправляет бек и фронт
-      - "443:443" # пока не используется, так как яндекс клауд сам проверяет свои https, а у меня другой сертификат
-      - "8080:8080" # для работы с яндексом, он будет слать сюда http, а я буду его сам перенаправлять через ssl
+      - "80:80" # ACME-челлендж для certbot и редирект на https
+      - "443:443" # https-вход, если сертификат выпускается локально, а не в Yandex
+      - "8080:8080" # http-вход для Yandex, если TLS терминируется на его стороне
     depends_on:
       - app
     networks:
@@ -274,7 +286,7 @@ services:
       - CLIENT_CERTBOT_1=${CLIENT_CERTBOT_1}
       - CLIENT_CERTBOT_2=${CLIENT_CERTBOT_2}
       - MINIO_CERTBOT=${MINIO_CERTBOT}
-    entrypoint: /bin/sh -c "sleep 15; rm -rf /etc/letsencrypt/live /etc/letsencrypt/archive /etc/letsencrypt/renewal; certbot certonly --webroot --webroot-path=/var/www/certbot --email $EMAIL_CERTBOT --agree-tos --no-eff-email --force-renewal -d $CLIENT_CERTBOT_1 -d $CLIENT_CERTBOT_2 -d $MINIO_CERTBOT;"
+    entrypoint: /bin/sh -c "sleep 15; rm -rf /etc/letsencrypt/live /etc/letsencrypt/archive /etc/letsencrypt/renewal; certbot certonly --non-interactive --webroot --webroot-path=/var/www/certbot --email $EMAIL_CERTBOT --agree-tos --no-eff-email --force-renewal -d $CLIENT_CERTBOT_1 -d $CLIENT_CERTBOT_2 -d $MINIO_CERTBOT;"
     depends_on:
       nginx: # запустится, когда будет живой nginx
         condition: service_healthy
@@ -292,6 +304,7 @@ services:
       - certbot-etc:/etc/letsencrypt
       - certbot-www:/var/www/certbot
       - /var/run/docker.sock:/var/run/docker.sock   # даём доступ к Docker API
+    restart: unless-stopped
     networks:
       - accelerator-network
 
