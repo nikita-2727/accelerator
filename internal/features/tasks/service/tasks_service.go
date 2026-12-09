@@ -7,7 +7,9 @@ import (
 	"accelerator/internal/domains"
 	"accelerator/internal/features/tasks/repository"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"time"
 )
@@ -145,10 +147,14 @@ func (serv *TasksService) GetTaskStatusService(ctx context.Context, callerID, ta
 	}
 
 	// если идет процесс, получаем его примерную длительность
+	// защищаемся от деления на ноль: для processing_upload и для любого нового
+	// статуса, который забыли добавить в конфиг, оценки просто не будет
 	if isProcessing {
-		approximateLeadTimeProcess = int(math.Ceil(
-			float64(taskInfo.Duration) / 60 / float64(config.MinutesOfAudioPerMinuteOfProcessing[string(currentStatus)]),
-		))
+		if rate := config.MinutesOfAudioPerMinuteOfProcessing[string(currentStatus)]; rate > 0 && taskInfo.Duration > 0 {
+			approximateLeadTimeProcess = int(math.Ceil(
+				float64(taskInfo.Duration) / 60 / float64(rate),
+			))
+		}
 	}
 
 	statusCheck := domains.TaskCheck{
@@ -159,6 +165,53 @@ func (serv *TasksService) GetTaskStatusService(ctx context.Context, callerID, ta
 	}
 
 	return &statusCheck, nil
+}
+
+// ================================== ОБНОВЛЕНИЕ ССЫЛОК НА РЕЗУЛЬТАТЫ =========================================
+
+// refreshResultURLs пересобирает presigned-ссылки на стенограмму и конспект
+// при каждом чтении задачи. В result_json ссылки лежат с коротким TTL, поэтому
+// без пересборки вчерашняя задача открывается с пустым результатом.
+// Ключи детерминированы от groupID/taskID, так что старые задачи тоже чинятся.
+func (serv *TasksService) refreshResultURLs(ctx context.Context, task *domains.Task) {
+	if task.Status != string(domains.StatusDone) || len(task.ResultJson) == 0 {
+		return
+	}
+
+	transcribeURL, err := serv.minio.GetPresignedGetPublicURL(
+		ctx, config.TranscriptKey(task.GroupID, task.TaskID), serv.cfg.LimitAudioURLMinuts,
+	)
+	if err != nil {
+		slog.Error("failed to refresh transcript URL", "taskID", task.TaskID, "err", err)
+		return
+	}
+	summaryURL, err := serv.minio.GetPresignedGetPublicURL(
+		ctx, config.SummaryKey(task.GroupID, task.TaskID), serv.cfg.LimitAudioURLMinuts,
+	)
+	if err != nil {
+		slog.Error("failed to refresh summary URL", "taskID", task.TaskID, "err", err)
+		return
+	}
+
+	// сохраняем неизвестные ключи, если воркеры когда-нибудь положат что-то ещё
+	result := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(task.ResultJson, &result); err != nil {
+		slog.Error("failed to parse result json for URL refresh", "taskID", task.TaskID, "err", err)
+		return
+	}
+	// json.Unmarshal("null") оставляет map nil, а запись в nil map паникует
+	if result == nil {
+		result = make(map[string]json.RawMessage)
+	}
+	result["transcribe"], _ = json.Marshal(transcribeURL)
+	result["summary"], _ = json.Marshal(summaryURL)
+
+	updated, err := json.Marshal(result)
+	if err != nil {
+		slog.Error("failed to marshal refreshed result json", "taskID", task.TaskID, "err", err)
+		return
+	}
+	task.ResultJson = updated
 }
 
 // ====================================== ПОЛУЧЕНИЕ ЗАДАЧИ =========================================
@@ -220,6 +273,9 @@ func (serv *TasksService) GetTaskService(ctx context.Context, callerID, taskID s
 			taskInfo.ChangeFlag = false
 		}
 	}
+
+	// ссылки в result_json могли истечь, пока задача лежала в базе
+	serv.refreshResultURLs(ctx, taskInfo)
 
 	return taskInfo, nil
 }
@@ -298,6 +354,12 @@ func (serv *TasksService) GetAllTaskInGroupService(ctx context.Context, callerID
 				(*tasksInfo)[index].ChangeFlag = false
 			}
 		}
+	}
+
+	// в списке тоже отдаём свежие ссылки, иначе карточки старых задач
+	// будут ссылаться на уже истёкшие presigned URL
+	for i := range *tasksInfo {
+		serv.refreshResultURLs(ctx, &(*tasksInfo)[i])
 	}
 
 	return tasksInfo, totalTasks, nil
