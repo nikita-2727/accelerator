@@ -261,8 +261,7 @@ services:
       - ./nginx-entrypoint.sh:/docker-entrypoint.d/00-cert-init.sh:rw   # монтируем наш скрипт, чтобы он запукался при запуске с базовыми настройками и сертификатами
     ports:
       - "80:80" # ACME-челлендж для certbot и редирект на https
-      - "443:443" # https-вход, если сертификат выпускается локально, а не в Yandex
-      - "8080:8080" # http-вход для Yandex, если TLS терминируется на его стороне
+      - "443:443" # https-вход, сертификаты выпускает certbot
     depends_on:
       - app
     networks:
@@ -284,9 +283,8 @@ services:
     environment: # передаем переменные окружения для передачи в команду
       - EMAIL_CERTBOT=${EMAIL_CERTBOT}
       - CLIENT_CERTBOT_1=${CLIENT_CERTBOT_1}
-      - CLIENT_CERTBOT_2=${CLIENT_CERTBOT_2}
       - MINIO_CERTBOT=${MINIO_CERTBOT}
-    entrypoint: /bin/sh -c "sleep 15; rm -rf /etc/letsencrypt/live /etc/letsencrypt/archive /etc/letsencrypt/renewal; certbot certonly --non-interactive --webroot --webroot-path=/var/www/certbot --email $EMAIL_CERTBOT --agree-tos --no-eff-email --force-renewal -d $CLIENT_CERTBOT_1 -d $CLIENT_CERTBOT_2 -d $MINIO_CERTBOT;"
+    entrypoint: /bin/sh -c "sleep 15; rm -rf /etc/letsencrypt/live /etc/letsencrypt/archive /etc/letsencrypt/renewal; certbot certonly --non-interactive --webroot --webroot-path=/var/www/certbot --email $EMAIL_CERTBOT --agree-tos --no-eff-email --force-renewal -d $CLIENT_CERTBOT_1 -d $MINIO_CERTBOT;"
     depends_on:
       nginx: # запустится, когда будет живой nginx
         condition: service_healthy

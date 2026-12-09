@@ -10,7 +10,7 @@ if ! command -v openssl >/dev/null 2>&1; then
 fi
 
 # Каталог сертификатов
-CERT_DIR="/etc/letsencrypt/live/xn----9sbda5aajj0ab4c.xn--p1ai"
+CERT_DIR="/etc/letsencrypt/live/stenograph.timkoffy.ru"
 
 # Создаём папку для сертификатов, если отсутствует
 mkdir -p "$CERT_DIR"
@@ -20,7 +20,7 @@ if [ ! -f "$CERT_DIR/fullchain.pem" ]; then
     openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
         -keyout "$CERT_DIR/privkey.pem" \
         -out "$CERT_DIR/fullchain.pem" \
-        -subj "/CN=xn----9sbda5aajj0ab4c.xn--p1ai"
+        -subj "/CN=stenograph.timkoffy.ru"
 fi
 
 # Базовый файл options-ssl-nginx.conf (если отсутствует)

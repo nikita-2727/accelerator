@@ -1,59 +1,8 @@
-# HTTP-бэкенд для прокси Яндекса (без SSL) — основной домен и www
-# Этот порт остаётся для случаев, когда TLS терминирует Yandex и
-# пробрасывает запросы сюда по HTTP.
-server {
-    listen 8080;
-    http2 on;
-    server_name букволов-ии.рф www.букволов-ии.рф
-                xn----9sbda5aajj0ab4c.xn--p1ai
-                www.xn----9sbda5aajj0ab4c.xn--p1ai;
-
-    client_max_body_size ${MAX_BODY_SIZE}M;
-
-    location / {
-        proxy_pass http://frontend:80;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-
-    location /api/ {
-        proxy_pass http://app:8000;
-        proxy_request_buffering off;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-
-# HTTP-бэкенд для MinIO (поддомен s3)
-server {
-    listen 8080;
-    http2 on;
-    server_name s3.букволов-ии.рф s3.xn----9sbda5aajj0ab4c.xn--p1ai;
-
-    client_max_body_size 0;
-
-    location / {
-        proxy_pass http://minio:9000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_pass_request_headers on;
-    }
-}
-
-# ACME-челлендж для certbot. Без отдельного server на 80 порту
-# certbot не может подтвердить домен, даже если сертификаты уже выпущены.
+# HTTP нужен только для ACME-челленджа certbot и редиректа на HTTPS.
+# Все остальные запросы уходят на 443.
 server {
     listen 80;
-    server_name букволов-ии.рф www.букволов-ии.рф
-                xn----9sbda5aajj0ab4c.xn--p1ai
-                www.xn----9sbda5aajj0ab4c.xn--p1ai
-                s3.букволов-ии.рф s3.xn----9sbda5aajj0ab4c.xn--p1ai;
+    server_name stenograph.timkoffy.ru s3.stenograph.timkoffy.ru;
 
     location /.well-known/acme-challenge/ {
         root /var/www/certbot;
@@ -64,17 +13,14 @@ server {
     }
 }
 
-# HTTPS-вход на основной домен. Нужен, если сертификат выпускается
-# локально через certbot, а не терминируется на стороне Yandex.
+# Основной домен: фронтенд и API.
 server {
     listen 443 ssl;
     http2 on;
-    server_name букволов-ии.рф www.букволов-ии.рф
-                xn----9sbda5aajj0ab4c.xn--p1ai
-                www.xn----9sbda5aajj0ab4c.xn--p1ai;
+    server_name stenograph.timkoffy.ru;
 
-    ssl_certificate /etc/letsencrypt/live/xn----9sbda5aajj0ab4c.xn--p1ai/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/xn----9sbda5aajj0ab4c.xn--p1ai/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/stenograph.timkoffy.ru/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/stenograph.timkoffy.ru/privkey.pem;
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
@@ -98,15 +44,15 @@ server {
     }
 }
 
-# HTTPS-вход на MinIO. Host обязательно должен совпадать с хостом,
+# Поддомен MinIO. Host обязательно должен совпадать с хостом,
 # под который подписаны presigned URL, иначе MinIO вернёт 403.
 server {
     listen 443 ssl;
     http2 on;
-    server_name s3.букволов-ии.рф s3.xn----9sbda5aajj0ab4c.xn--p1ai;
+    server_name s3.stenograph.timkoffy.ru;
 
-    ssl_certificate /etc/letsencrypt/live/xn----9sbda5aajj0ab4c.xn--p1ai/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/xn----9sbda5aajj0ab4c.xn--p1ai/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/stenograph.timkoffy.ru/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/stenograph.timkoffy.ru/privkey.pem;
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
