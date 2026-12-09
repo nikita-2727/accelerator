@@ -98,55 +98,51 @@ summarize-worker ──HTTP Basic──▶ opencode:4096 ──▶ OpenCode Go
 - доступен только по `accelerator-network`;
 - работает не от root (UID 10001);
 - использует агента `meeting-summary` с полным запретом tools;
-- хранит сессии/авторизацию в volume `opencode_data`.
+- хранит сессии в volume `opencode_data`; ключ OpenCode Go приходит из `.env`.
 
 ### Модель суммаризации
 
 Модель задаётся в `.env.prod.optimization`:
 
 ```dotenv
-SUMMARY_MODEL="opencode-go/qwen3.8-max"
+SUMMARY_MODEL="opencode-go/deepseek-v4.1-flash"
 ```
 
 Формат: `provider/model`, как в выводе `opencode models`.
 
 Варианты:
-- `opencode-go/qwen3.8-max` — качество;
-- `opencode-go/deepseek-v4-pro` — запасной;
-- `opencode-go/qwen3.8-flash` — быстрее/дешевле.
+- `opencode-go/deepseek-v4.1-flash` — по умолчанию, быстрый и дешёвый;
+- `opencode-go/qwen3.8-max` — если нужно максимальное качество;
+- `opencode-go/deepseek-v4-pro` — запасной сильный вариант.
 
 Модель не скачивается локально: запрос уходит в OpenCode Go.
 
 ### Авторизация OpenCode
 
-На машине, где OpenCode Go уже авторизован:
+Никаких файлов и установки OpenCode на хост: ключ OpenCode Go хранится прямо в `.env` и передаётся контейнеру как `OPENCODE_GO_KEY`.
+
+На машине, где OpenCode Go уже авторизован, достать ключ:
 
 ```bash
-opencode auth export > opencode-auth.json
+opencode auth export | python3 -c "import sys,json; print(json.load(sys.stdin)[0]['value']['key'])"
 ```
 
-На сервере положить файл в:
+Полученную строку положить в `.env.prod.optimization`:
 
-```text
-backend/secrets/opencode-auth.json
+```dotenv
+OPENCODE_GO_KEY="..."
 ```
 
-Права:
+`entrypoint.sh` контейнера `opencode` при старте собирает из этого ключа JSON, делает `opencode auth import` и запускает `opencode serve`. Импорт выполняется только если в volume `opencode_data` ещё нет OpenCode Go; повторные рестарты ключ не дублируют.
+
+Если ключ нужно заменить, удалить volume:
 
 ```bash
-sudo chown 10001:10001 backend/secrets/opencode-auth.json
-sudo chmod 600 backend/secrets/opencode-auth.json
+docker compose --env-file ../env/.env.prod.optimization rm -f opencode
+docker volume rm accelerator_opencode_data
 ```
 
-`secrets/` не коммитится, в `.gitignore` уже добавлен. Контейнер импортирует креды при старте через `opencode auth import`.
-
-Если файла нет, контейнер запустится, но будут доступны только бесплатные модели, и `SUMMARY_MODEL` может не найтись. Для демо нужен именно экспорт.
-
-Альтернатива — один раз выполнить:
-
-```bash
-docker compose --env-file ../env/.env.prod.optimization run --rm opencode opencode auth login
-```
+Если ключа нет, контейнер запустится, но будут доступны только бесплатные модели, и `SUMMARY_MODEL` может не найтись.
 
 ## 6. Переменные окружения
 
@@ -171,7 +167,7 @@ ASR_LANGUAGE="ru"
 DIARIZE_DEVICE="auto"
 
 OPENCODE_PASSWORD="change-me"
-SUMMARY_MODEL="opencode-go/qwen3.8-max"
+SUMMARY_MODEL="opencode-go/deepseek-v4.1-flash"
 SUMMARY_AGENT="meeting-summary"
 SUMMARY_TIMEOUT_SECONDS="1800"
 SUMMARY_CHUNK_CHARS="100000"

@@ -149,6 +149,7 @@ services:
       HF_TOKEN: ${DIARIZE_HF_TOKEN} # токен Hugging Face из .env
       HF_HOME: "/models/huggingface" # кеш моделей
       DIARIZE_DEVICE: "${DIARIZE_DEVICE:-auto}"
+      WARMUP_MODELS: "${WARMUP_MODELS:-true}"
     volumes:
       - diarize_models:/models # том для сохранения моделей
     expose:
@@ -180,6 +181,7 @@ services:
       ASR_LANGUAGE: "${ASR_LANGUAGE:-ru}"
       ASR_BEAM_SIZE: "${ASR_BEAM_SIZE:-5}"
       ASR_DOWNLOAD_ROOT: "/models/faster-whisper"
+      WARMUP_MODELS: "${WARMUP_MODELS:-true}"
     volumes:
       - asr_models:/models
     expose:
@@ -207,9 +209,9 @@ services:
     container_name: accelerator-opencode
     environment:
       OPENCODE_PASSWORD: "${OPENCODE_PASSWORD}"
+      OPENCODE_GO_KEY: "${OPENCODE_GO_KEY}"
     volumes:
       - opencode_data:/home/opencode/.local/share/opencode
-      - ./secrets:/run/secrets:ro
     expose:
       - "4096"
     healthcheck:
@@ -230,7 +232,7 @@ services:
     environment:
       OPENCODE_API_URL: "http://opencode:4096"
       OPENCODE_PASSWORD: "${OPENCODE_PASSWORD}"
-      SUMMARY_MODEL: "${SUMMARY_MODEL:-opencode-go/qwen3.8-max}"
+      SUMMARY_MODEL: "${SUMMARY_MODEL:-opencode-go/deepseek-v4.1-flash}"
       SUMMARY_AGENT: "${SUMMARY_AGENT:-meeting-summary}"
       SUMMARY_WORKDIR: "/home/opencode"
       SUMMARY_TIMEOUT_SECONDS: "${SUMMARY_TIMEOUT_SECONDS:-1800}"

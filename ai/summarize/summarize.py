@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 OPENCODE_API_URL = os.getenv("OPENCODE_API_URL", "http://opencode:4096").rstrip("/")
 OPENCODE_PASSWORD = os.getenv("OPENCODE_PASSWORD", "")
 SUMMARY_AGENT = os.getenv("SUMMARY_AGENT", "meeting-summary")
-SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "opencode-go/qwen3.8-max")
+SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "opencode-go/deepseek-v4.1-flash")
 SUMMARY_WORKDIR = os.getenv("SUMMARY_WORKDIR", "/home/opencode")
 SUMMARY_TIMEOUT_SECONDS = int(os.getenv("SUMMARY_TIMEOUT_SECONDS", "1800"))
 SUMMARY_CHUNK_CHARS = int(os.getenv("SUMMARY_CHUNK_CHARS", "100000"))
@@ -43,7 +43,7 @@ class SummarizeRequest(BaseModel):
 
 
 def parse_model_ref(ref: str) -> tuple[str, str]:
-    """opencode-go/qwen3.8-max -> (opencode-go, qwen3.8-max)."""
+    """opencode-go/deepseek-v4.1-flash -> (opencode-go, qwen3.8-max)."""
     if "/" not in ref:
         raise RuntimeError(
             f"SUMMARY_MODEL должен быть в формате provider/model, получено: {ref}"
