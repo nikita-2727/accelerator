@@ -22,11 +22,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
-	"github.com/h2non/filetype"
 )
 
 type TasksTransport struct {
@@ -170,29 +170,10 @@ func (trans *TasksTransport) UploadHandle(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// проверяем MIME-тип загружаемого файла, если не аудио, кидаем ошибку
-	// сравнивает сигнатуры с известными аудиоформатами MP3, WAV, OGG, FLAC, M4A ...
-	if !filetype.IsAudio(head) {
-		tools.WriteError(w, error_type.NewBadRequest("Неподдерживаемый тип файла"))
-		return
-	}
-	// возвращает структуру Type, содержащую поля: MIME (например, "audio/mpeg")
-	kind, err := filetype.Match(head)
-	if err != nil {
-		tools.WriteError(w, error_type.NewBadRequest("Не удалось определить тип файла"))
-		return
-	}
-	fileType := kind.MIME.Value // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-	// ---------------------------------------> ВАЛИДАЦИЯ НА ФОРМАТ <-----------------------------------------------
-	// сразу проверяем на валидный формат
-	isValidType := false
-	validTypes := [5]string{"audio/mpeg", "audio/x-wav", "audio/ogg", "audio/aac", "audio/x-flac"}
-	for _, validType := range validTypes {
-		if validType == fileType {
-			isValidType = true
-		}
-	}
-	if !isValidType {
+	// поддерживаем MP3 (включая 0xFFF3), WAV, OGG, AAC, FLAC и M4A,
+	// который часто приходит с телефонов и раньше отваливался на audio/m4a
+	fileType, ok := tools.DetectAudioMIME(head)
+	if !ok {
 		tools.WriteError(w, error_type.NewBadRequest("Неподдерживаемый тип аудиофайла"))
 		return
 	}
@@ -326,9 +307,15 @@ func (trans *TasksTransport) processUpload(
 	var taskErr error
 	var duration int
 	defer func() {
+		// статус обновляем в отдельном контексте: если основной ctx уже истёк
+		// по таймауту, запрос к БД с ним гарантированно упадёт и задача
+		// навсегда останется в processing_upload
+		statusCtx, cancelStatus := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelStatus()
+
 		if taskErr != nil {
 			slog.Error("Ошибка фонового воркера processUpload:", "err", taskErr)
-			if err := trans.serv.UpdateTaskStatusService(ctx, callerID, taskID, string(domains.StatusErrorUpload)); err != nil {
+			if err := trans.serv.UpdateTaskStatusService(statusCtx, callerID, taskID, string(domains.StatusErrorUpload)); err != nil {
 				slog.Error("Не удалось обновить статус задачи", "taskID", taskID, "error", err)
 			}
 		} else {
@@ -336,12 +323,12 @@ func (trans *TasksTransport) processUpload(
 			// также обновляем статус задачи, ожидает деноизинга
 
 			if err := trans.serv.UpdateTaskSuccessUploadService(
-				ctx, callerID, taskID, objectKey,
+				statusCtx, callerID, taskID, objectKey,
 				duration, string(domains.StatusPendingDenoise),
 			); err != nil {
 				slog.Error("Не удалось обновить статус задачи после успешной загрузки", "taskID", taskID, "error", err)
 				// Также можно попытаться перевести в error
-				_ = trans.serv.UpdateTaskStatusService(ctx, callerID, taskID, string(domains.StatusErrorUpload))
+				_ = trans.serv.UpdateTaskStatusService(statusCtx, callerID, taskID, string(domains.StatusErrorUpload))
 			}
 		}
 	}()
