@@ -1,5 +1,15 @@
-# HTTP нужен только для ACME-челленджа certbot и редиректа на HTTPS.
-# Все остальные запросы уходят на 443.
+# Конфиг для nginx на самом VPS (не в контейнере).
+# Скопировать в /etc/nginx/sites-available/stenograph.conf, поправить при
+# необходимости лимит 4096M и пути к сертификатам, затем:
+#   ln -s /etc/nginx/sites-available/stenograph.conf /etc/nginx/sites-enabled/
+#   nginx -t && systemctl reload nginx
+#
+# Предполагается, что контейнеры опубликованы на 127.0.0.1:
+#   frontend  -> 8080
+#   app       -> 8000
+#   minio     -> 9000
+# Порты задаются в .env.prod.optimization / docker-compose.yml.
+
 server {
     listen 80;
     server_name stenograph.timkoffy.ru s3.stenograph.timkoffy.ru;
@@ -13,7 +23,6 @@ server {
     }
 }
 
-# Основной домен: фронтенд и API.
 server {
     listen 443 ssl;
     http2 on;
@@ -21,13 +30,14 @@ server {
 
     ssl_certificate /etc/letsencrypt/live/stenograph.timkoffy.ru/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/stenograph.timkoffy.ru/privkey.pem;
-    include /etc/letsencrypt/options-ssl-nginx.conf;
-    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
 
-    client_max_body_size ${MAX_BODY_SIZE}M;
+    client_max_body_size 4096M;
+    client_body_timeout 300s;
 
     location / {
-        proxy_pass http://frontend:80;
+        proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -35,8 +45,10 @@ server {
     }
 
     location /api/ {
-        proxy_pass http://app:8000;
+        proxy_pass http://127.0.0.1:8000;
         proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -44,8 +56,6 @@ server {
     }
 }
 
-# Поддомен MinIO. Host обязательно должен совпадать с хостом,
-# под который подписаны presigned URL, иначе MinIO вернёт 403.
 server {
     listen 443 ssl;
     http2 on;
@@ -53,13 +63,15 @@ server {
 
     ssl_certificate /etc/letsencrypt/live/stenograph.timkoffy.ru/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/stenograph.timkoffy.ru/privkey.pem;
-    include /etc/letsencrypt/options-ssl-nginx.conf;
-    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
 
     client_max_body_size 0;
+    client_body_timeout 300s;
 
     location / {
-        proxy_pass http://minio:9000;
+        proxy_pass http://127.0.0.1:9000;
+        proxy_request_buffering off;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
