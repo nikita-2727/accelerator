@@ -118,7 +118,13 @@ def run_diarization(input_url: str, output_url: str, task_id: str):
             "pyannote/speaker-diarization-3.1",
             use_auth_token=hf_token
         )
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # На 4 ГБ VRAM диаризация должна влезать, но оставляем ручной
+        # переключатель на CPU: если CUDA не хватит памяти, демо не встанет.
+        device_name = os.getenv("DIARIZE_DEVICE", "auto")
+        if device_name == "auto":
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        else:
+            device = torch.device(device_name)
         diarization_pipeline.to(device)
         
         print(f"[INFO] Модель в VRAM на устройстве {device}. Запуск диаризации...")
