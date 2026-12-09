@@ -48,14 +48,24 @@ func NewMinIOClient(endpoint, accessKey, secretKey, bucket string, useSSL bool, 
 		}
 	}
 
-	// Создаём публичного клиента для генерации presigned URL
-	// Убираем префикс https://, если есть, т.к. minio.New ожидает хост:порт
+	// Создаём публичного клиента для генерации presigned URL.
+	// Схему берём из PRESIGNED_PUBLIC_HOST_NAME, а не хардкодим https:
+	// иначе локальный MinIO по http отдаёт ссылки https://localhost:9000,
+	// которые браузер не может открыть.
 	publicHost := strings.TrimPrefix(publicEndpoint, "https://")
 	publicHost = strings.TrimPrefix(publicHost, "http://")
+	publicHost = strings.TrimSuffix(publicHost, "/")
+
+	publicSecure := useSSL
+	if strings.HasPrefix(publicEndpoint, "https://") {
+		publicSecure = true
+	} else if strings.HasPrefix(publicEndpoint, "http://") {
+		publicSecure = false
+	}
 
 	publicClient, err := minio.New(publicHost, &minio.Options{
 		Creds:  credentials.NewStaticV4(accessKey, secretKey, ""),
-		Secure: true, // потому что используем https
+		Secure: publicSecure,
 		Region: "us-east-1",
 	})
 	if err != nil {
